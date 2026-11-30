@@ -890,3 +890,26 @@ def test_failed_count_links_to_the_event_log(window, monkeypatch, tmp_path):
     window.settings = window.settings.model_copy(update={"recognition_log_enabled": False})
     window._update_status()
     assert "<a " not in window.status_label.text() and "1 failed" in window.status_label.text()
+
+
+def test_ovrigt_gets_a_description_sent_as_intent(window):
+    from wint_receipts.core.wint import receipt_post_body
+    ref = REF.model_copy(update={"categories": [Category(id=7, name="Parkering"), Category(id=9, name="Övrigt"),
+                                                Category(id=8, name="Representation")]})
+    window._reference_loaded("reference", ref)
+    window.page_list.setCurrentRow(0)
+    form = window.form
+    label = lambda: form._form.labelForField(form.reason).text()  # noqa: E731
+    assert not form.reason.isVisibleTo(form)
+    form.category.setCurrentIndex(form.category.findData(9))
+    assert form.reason.isVisibleTo(form) and label() == "Description" and form.reason.text() == ""
+    assert not form.people.isVisibleTo(form)
+    form.reason.setText("2 parking places + 1 storage room")
+    form.reason.textEdited.emit(form.reason.text())
+    p = window.session.pages[0]
+    assert p.draft.intent == "2 parking places + 1 storage room"
+    assert receipt_post_body(p.draft, [], "cid")["Intent"] == "2 parking places + 1 storage room"
+    form.category.setCurrentIndex(form.category.findData(7))
+    assert not form.reason.isVisibleTo(form) and p.draft.intent == ""
+    form.category.setCurrentIndex(form.category.findData(8))
+    assert label() == "Reason" and form.reason.text() == "collaboration discussion"

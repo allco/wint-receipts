@@ -16,6 +16,11 @@ MIN_PARTICIPANTS = 2
 DEFAULT_REASON = "collaboration discussion"
 
 
+def needs_description(category_name: str | None) -> bool:
+    """Övrigt ("other") receipts carry a free-text description of what was bought."""
+    return (category_name or "").strip().lower().startswith("övrigt")
+
+
 def is_representation(category_name: str | None) -> bool:
     """Representation and Personalrepresentation receipts list the people who took part."""
     return "representation" in (category_name or "").lower()  # öre rounding

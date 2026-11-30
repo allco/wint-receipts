@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QComboBox, QFormLayout, QGridLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
-from ..core.checks import DEFAULT_REASON, Issue, Level, is_representation
+from ..core.checks import DEFAULT_REASON, Issue, Level, is_representation, needs_description
 from . import icons as app_icons
 from . import theme
 from .people_picker import PeoplePicker
@@ -58,6 +58,7 @@ class ReceiptForm(QWidget):
         self.people = PeoplePicker()
         self.people.changed.connect(self._edited)
         self.reason = QLineEdit()
+        self._reason_kind: str | None = None
         self.reason.setPlaceholderText(DEFAULT_REASON)
         self.reason.textEdited.connect(self._edited)
         self.vat = QLabel()
@@ -191,6 +192,7 @@ class ReceiptForm(QWidget):
         self.people.set_selected(d.persons)
         self.people.set_suggested(d.participants_suggested)
         self.reason.setText(d.intent)
+        self._reason_kind = None
         self._update_people_row()
         self.vat.setText("; ".join(
             f"{v.rate:g} %: {format_amount(v.amount)}" + (f" on {format_amount(v.net)}" if v.net is not None else "")
@@ -212,7 +214,7 @@ class ReceiptForm(QWidget):
             "category_id": self.category.currentData(),
             "payment_method_id": self.payment.currentData(),
             "persons": self.people.selected() if self.people_row_visible() else [],
-            "intent": self.reason.text().strip() if self.people_row_visible() else "",
+            "intent": self.reason.text().strip() if self.reason_row_visible() else "",
             "participants_suggested": base.participants_suggested and not self.people.touched,
             "participants_reviewed": base.participants_reviewed or self.people.touched,
         })
@@ -220,13 +222,30 @@ class ReceiptForm(QWidget):
     def people_row_visible(self) -> bool:
         return is_representation(self.category.currentText())
 
+    def reason_row_visible(self) -> bool:
+        return self.people_row_visible() or needs_description(self.category.currentText())
+
     def _update_people_row(self, *_):
-        """Participants and Reason are only for representation receipts; the reason starts as the usual one."""
-        visible = self.people_row_visible()
-        self._form.setRowVisible(self.people, visible)
-        self._form.setRowVisible(self.reason, visible)
-        if visible and not self.reason.text().strip():
-            self.reason.setText(DEFAULT_REASON)
+        """Participants and Reason are only for representation receipts, the reason starting as the usual
+        one. Övrigt receipts get the same text row as a Description. Both are sent as Intent."""
+        representation = self.people_row_visible()
+        self._form.setRowVisible(self.people, representation)
+        self._form.setRowVisible(self.reason, self.reason_row_visible())
+        label = self._form.labelForField(self.reason)
+        kind = "reason" if representation else "description" if self.reason_row_visible() else None
+        if kind and self._reason_kind and kind != self._reason_kind:
+            self.reason.clear()  # a description isn't a reason, and the other way round
+        self._reason_kind = kind or self._reason_kind
+        if representation:
+            label.setText("Reason")
+            self.reason.setPlaceholderText(DEFAULT_REASON)
+            if not self.reason.text().strip():
+                self.reason.setText(DEFAULT_REASON)
+        elif self.reason_row_visible():
+            label.setText("Description")
+            self.reason.setPlaceholderText("What was it? Sent to Wint with the receipt")
+            if self.reason.text().strip() == DEFAULT_REASON:
+                self.reason.clear()
 
     def date_text_invalid(self) -> bool:
         t = self.date.text().strip()
