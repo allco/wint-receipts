@@ -62,7 +62,7 @@ class Settings(BaseModel):
     claude_path: str = "claude"
     claude_model: str = "sonnet"
     recognition_dpi: int = 200
-    parallel_recognitions: int = 3
+    parallel_recognitions: int = 5
     default_payment_method_id: int | None = None
     uploads_enabled: bool = True
     attachment_format: str = "jpeg"  # "jpeg" (one image per page) or "pdf" (the scan's page as PDF)

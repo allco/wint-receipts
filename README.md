@@ -342,7 +342,7 @@ Platform notes:
 - **AI learnings** (on by default): the learnings file's path, and an *Open file* button that opens
   it in your text editor.
 - **Recognition:** the claude command and model (`sonnet` by default), the render DPI, and how many
-  pages to read in parallel.
+  pages to read in parallel (5 by default).
 - **Upload:** the default payment method (otherwise the first one), and the **Enable uploads** switch.
 - **Font size:** 0.5×–2.0×, applied immediately.
 
