@@ -278,7 +278,7 @@ class MainWindow(QMainWindow):
         self._fit_icons()
         self.addToolBar(tb)
         icons = {
-            "Wint receipts": "browse", "Open PDF…": "open", "Read with AI": "recognise", "Previous": "previous", "Next": "next",
+            "Wint receipts": "browse", "Open PDF…": "open", "Read all with AI": "recognise", "Previous": "previous", "Next": "next",
             "Preview request": "preview", "Upload approved": "upload",
             "Address book": "people", "Reload Wint data": "reload", "Settings…": "settings",
         }
@@ -295,7 +295,7 @@ class MainWindow(QMainWindow):
             return a
 
         act("Open PDF…", self._open_dialog, QKeySequence.StandardKey.Open)
-        self.recognize_act = act("Read with AI", self._read_with_ai,
+        self.recognize_act = act("Read all with AI", self._read_with_ai,
                                  tip="Let Claude AI read the pages; asks before reading pages again")
         tb.addSeparator()
         act("Previous", lambda: self._step(-1), "PgUp")
@@ -646,7 +646,7 @@ class MainWindow(QMainWindow):
     def _ask_read_again(self, unapproved: int, everything: int) -> str | None:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Read with AI")
+        box.setWindowTitle("Read all with AI")
         box.setText("Read the pages with AI again?")
         box.setInformativeText(
             "All pages have already been read. Reading again replaces what the AI read and any changes you "

@@ -146,7 +146,7 @@ text colour, with the accent colour on the part that carries the meaning:
 | Icon | Action | Accent on |
 |---|---|---|
 | folder | Open PDF | the receipt lines |
-| receipt + sparkles | Read with AI | the sparkles (the app's AI mark) |
+| receipt + sparkles | Read all with AI | the sparkles (the app's AI mark) |
 | chevrons | Previous / Next | — |
 | corner brackets | Fit image | — |
 | page + `<>` | Preview request | the brackets |
