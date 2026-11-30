@@ -94,6 +94,12 @@ claude -p "<prompt>" --output-format json --json-schema <schema> --model sonnet 
      them that fit. Deleting doesn't change the PDF file; Ctrl+Z or *Restore deleted pages* brings it
      back.
    - Uploaded pages get their own mark: a slate dot with a ✓, and their Wint receipt number.
+   - **Duplicates:** the AI tells a card **payment slip** ("EJ KVITTO PÅ KÖP": amount and card, no
+     items or VAT) from a receipt. A slip next to its receipt in the same PDF (same date, amount,
+     currency and supplier), or a receipt scanned twice, is marked *duplicate of page N* (lilac dot,
+     dimmed row). Duplicates aren't approved from the list menu and aren't uploaded; approving one
+     in the form means it's a separate purchase after all. A slip without its receipt can be uploaded,
+     with a warning that it has no VAT.
    - The status bar shows how many receipts there are and their total per currency; with two or
      more pages selected, the count and total of the selection.
 3. **Upload.** Each approved receipt is created in Wint with only its own page(s) attached, as a

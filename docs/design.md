@@ -105,6 +105,7 @@ hover `#2878AB`.
 | AI reading | `#1E88E5` | | uploading | `#1E88E5` |
 | needs review | `#F9A825` | | uploaded | `#455A64` with a white ✓ |
 | approved | `#43A047` | | failed | `#E53935` |
+| duplicate | `#9575CD`, row dimmed | | | |
 
 A status is never shown by colour alone. Each row also has text (the summary, or "AI reading",
 "failed", …) and a tooltip, so the dots work for colour-blind users too. *Uploaded* is the only dot with a mark (✓), so it can't be mistaken for the green *approved*. Dots have a white outline
