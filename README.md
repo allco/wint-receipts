@@ -184,9 +184,13 @@ command, billed to your Claude subscription or Anthropic API account.
 2. Run `claude` once in a terminal and complete the login it asks for.
 3. Check: `claude --version` prints a version, and `claude -p "say ok"` answers.
 
-The app calls the same `claude` command, so no separate key is needed. If `claude` isn't on the `PATH`
-the app sees (common on Windows, or when starting it from a desktop launcher), enter its full path in
-*Settings → claude command*.
+The app calls the same `claude` command, so no separate key is needed. A desktop launcher often
+starts the app with a shorter `PATH` than your terminal's, so when `claude` isn't on it, the app also
+looks in the usual install folders (`~/.local/bin`, `~/.claude/local`, npm and nvm folders,
+Homebrew). If it still can't find it, enter the full path in *Settings → claude command*.
+
+When pages fail, the *N failed* count in the status bar is a link that opens the event log, which
+has each failure's error.
 
 ## Run from source
 
