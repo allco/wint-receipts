@@ -7,15 +7,18 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QDate, QModelIndex, QSortFilterProxyModel, Qt, QThreadPool, QTimer
+from PySide6.QtCore import (
+    QAbstractTableModel, QDate, QModelIndex, QSortFilterProxyModel, Qt, QThreadPool, QTimer, Signal,
+)
 from PySide6.QtGui import QAction, QDoubleValidator, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDateEdit, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QProgressBar,
-    QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTableView, QToolBar, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDateEdit, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu,
+    QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTableView, QToolBar, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
-from ..core import browse, pdf
+from ..core import browse, config, pdf
+from ..core.ledger import Ledger
 from ..core.models import PageStatus, ReferenceData
 from ..core.wint import WintClient
 from . import empty_states as es
@@ -137,11 +140,15 @@ class BusyIndicator(QWidget):
 class BrowserWindow(QMainWindow):
     """A window of its own, so it can stay open next to the main one."""
 
-    def __init__(self, client_factory: Callable[[], WintClient | None], reference: ReferenceData | None, parent=None):
+    receipts_cancelled = Signal(list)  # Wint receipt ids
+
+    def __init__(self, client_factory: Callable[[], WintClient | None], reference: ReferenceData | None, parent=None,
+                 write_client_factory: Callable[[], WintClient | None] | None = None):
         super().__init__(parent)
         self.setWindowTitle("Receipts in Wint")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._client_factory = client_factory
+        self._write_client_factory = write_client_factory
         self.reference = reference
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(3)
@@ -164,6 +171,12 @@ class BrowserWindow(QMainWindow):
         self.refresh_act.setToolTip("Load again from Wint, skipping the cache (F5)")
         self.refresh_act.triggered.connect(lambda: self.reload(use_cache=False))
         tb.addAction(self.refresh_act)
+        self.cancel_act = QAction("Cancel in Wint…", self)
+        self.cancel_act.setShortcut("Del")
+        self.cancel_act.setToolTip("Cancel the selected receipts in Wint (Del); they stay visible, marked Canceled")
+        self.cancel_act.triggered.connect(self.cancel_selected)
+        self.cancel_act.setVisible(write_client_factory is not None)
+        tb.addAction(self.cancel_act)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search loaded receipts…")
         self.search.setClearButtonEnabled(True)
@@ -213,6 +226,8 @@ class BrowserWindow(QMainWindow):
         self.table.setModel(self.proxy)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._show_menu)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.setWordWrap(False)
@@ -622,6 +637,84 @@ class BrowserWindow(QMainWindow):
         body = "".join(f"<tr><td style='color:gray;padding-right:12px'>{k}</td><td>{esc(v)}</td></tr>"
                        for k, v in lines if v)
         return f"<div style='font-size:large'>{title}</div><table style='margin-top:6px'>{body}</table>"
+
+    # ---- cancelling
+
+    def _selected_rows(self) -> list[browse.Row]:
+        return [self.proxy.index(i.row(), 0).data(Qt.ItemDataRole.UserRole)
+                for i in sorted(self.table.selectionModel().selectedRows(), key=lambda i: i.row())]
+
+    def _show_menu(self, pos) -> None:
+        if self._write_client_factory is None or not self._selected_rows():
+            return
+        menu = QMenu(self)
+        rows = [r for r in self._selected_rows() if r.state != browse.CANCELED]
+        act = menu.addAction(f"Cancel {len(rows)} receipts in Wint…" if len(rows) != 1
+                             else "Cancel receipt in Wint…", self.cancel_selected)
+        act.setEnabled(bool(rows))
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def cancel_selected(self) -> None:
+        """Cancel the selected receipts in Wint, after asking. Wint has no delete; they stay as Canceled."""
+        rows = [r for r in self._selected_rows() if r.state != browse.CANCELED]
+        if self._write_client_factory is None or not rows:
+            return
+        listed = "\n".join(f"#{r.serial}  {r.date}  {r.amount:,.2f} {r.currency}  {r.category}".replace(",", " ")
+                           for r in rows[:15]) + (f"\n… and {len(rows) - 15} more" if len(rows) > 15 else "")
+        box = QMessageBox(QMessageBox.Icon.Warning, "Cancel in Wint",
+                          f"Cancel {len(rows)} receipt{'s' if len(rows) != 1 else ''} in Wint?\n\n{listed}", parent=self)
+        box.setInformativeText("They stay visible in Wint, marked Canceled, and can't be booked any more. "
+                               "This changes your real bookkeeping.")
+        confirm = box.addButton("Cancel receipts" if len(rows) != 1 else "Cancel receipt",
+                                QMessageBox.ButtonRole.DestructiveRole)
+        keep = box.addButton("Keep", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(keep)
+        box.exec()
+        if box.clickedButton() is not confirm:
+            return
+        client = self._write_client_factory()
+        if client is None:
+            return
+        ids = [r.id for r in rows]
+        self.cancel_act.setEnabled(False)
+        self.busy.show_text(f"Cancelling {len(ids)} receipt{'s' if len(ids) != 1 else ''} in Wint…")
+
+        def work():
+            done, failed = [], []
+            try:
+                for rid in ids:
+                    try:
+                        client.cancel_receipt(rid)
+                        done.append(rid)
+                    except Exception as e:  # noqa: BLE001 - reported per receipt
+                        failed.append((rid, str(e) or type(e).__name__))
+            finally:
+                client.close()
+            return done, failed
+
+        self._run(Job("cancel", work), self._cancelled, self._cancel_failed)
+
+    def _cancelled(self, _tag, result) -> None:
+        done, failed = result
+        self.cancel_act.setEnabled(True)
+        self.busy.show_text(None)
+        ledger = Ledger(config.ledger_path())
+        for rid in done:
+            ledger.add_cancellation(rid)
+        if done:
+            self.receipts_cancelled.emit(done)
+        self.statusBar().showMessage(f"Cancelled {len(done)} receipt{'s' if len(done) != 1 else ''} in Wint", 8000)
+        if failed:
+            QMessageBox.warning(self, "Cancel in Wint", "Not cancelled:\n\n" +
+                                "\n".join(f"Wint #{rid}: {msg}" for rid, msg in failed))
+        browse.clear_cache()
+        self.reload(use_cache=False)
+
+    def _cancel_failed(self, _tag, msg: str) -> None:
+        self.cancel_act.setEnabled(True)
+        self.busy.show_text(None)
+        QMessageBox.warning(self, "Cancel in Wint", f"Cancelling failed: {msg}")
 
     def closeEvent(self, event):  # noqa: N802 - Qt API
         self._generation += 1

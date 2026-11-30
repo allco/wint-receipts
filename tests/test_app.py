@@ -939,3 +939,19 @@ def test_approving_unopened_representation_pages_from_the_menu(window, monkeypat
     assert [p.status for p in s.pages] == [PageStatus.APPROVED, PageStatus.APPROVED, PageStatus.NEEDS_REVIEW]
     assert s.pages[1].draft.intent == "collaboration discussion"
     assert warned and "Page 3: Representation needs at least 2 participants" in warned[0]
+
+
+def test_page_of_a_deleted_receipt_can_be_uploaded_again(window):
+    from wint_receipts.core import config
+    from wint_receipts.core.ledger import Ledger
+    s = window.session
+    p = s.pages[0]
+    Ledger(config.ledger_path()).add(pdf_sha256=s.pdf_sha256, pdf=s.pdf_path, page=0, client_id=p.client_id,
+                                     wint_receipt_id=777, date="2026-10-20", amount=44.85, currency="SEK")
+    window._restore_uploads(s)
+    assert p.status is PageStatus.UPLOADED and p.wint_receipt_id == 777
+    old_client_id = p.client_id
+    Ledger(config.ledger_path()).add_cancellation(777)
+    window._receipts_cancelled([777])
+    assert p.status is PageStatus.APPROVED and p.wint_receipt_id is None and p.client_id != old_client_id
+    assert "#777 was cancelled" in p.error and "☁" not in window.page_list.item(0).text()

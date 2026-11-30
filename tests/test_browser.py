@@ -201,3 +201,52 @@ def test_summary_is_cached():
     assert c.summary_calls == 1
     browse.fetch_summary(c, browse.Query(), use_cache=False)
     assert c.summary_calls == 2
+
+
+class WriteClient(FakeClient):
+    def __init__(self, fail_ids=()):
+        super().__init__()
+        self.cancelled, self.fail_ids = [], set(fail_ids)
+
+    def cancel_receipt(self, rid):
+        if rid in self.fail_ids:
+            raise RuntimeError("HTTP 400: booked receipts can't be cancelled")
+        self.cancelled.append(rid)
+
+
+def test_cancel_in_wint_after_confirming(qtbot, monkeypatch):
+    from PySide6.QtCore import QItemSelectionModel
+    from wint_receipts.core import config
+    from wint_receipts.core.ledger import Ledger
+    reader, writer = FakeClient(), WriteClient(fail_ids={9249})
+    w = br.BrowserWindow(lambda: reader, None, write_client_factory=lambda: writer)
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitUntil(lambda: len(w.model.rows) >= 100, timeout=5000)
+    w.table.selectRow(0)
+    w.table.selectionModel().select(w.proxy.index(1, 0), QItemSelectionModel.SelectionFlag.Select
+                                    | QItemSelectionModel.SelectionFlag.Rows)
+    answers = iter(["Keep", "Confirm"])
+    asked, warned = [], []
+    monkeypatch.setattr(br.QMessageBox, "exec", lambda box: asked.append(box.text()))
+    monkeypatch.setattr(br.QMessageBox, "clickedButton", lambda box: next(
+        (b for b in box.buttons() if box.buttonRole(b) == (br.QMessageBox.ButtonRole.DestructiveRole
+         if current == "Confirm" else br.QMessageBox.ButtonRole.RejectRole)), None))
+    monkeypatch.setattr(br.QMessageBox, "warning", lambda *a: warned.append(a[2]))
+    deleted = []
+    w.receipts_cancelled.connect(deleted.append)
+    current = next(answers)
+    w.cancel_selected()  # the user says Keep: nothing is sent
+    assert "Cancel 2 receipts in Wint?" in asked[0] and "#250" in asked[0] and writer.cancelled == []
+    current = next(answers)
+    w.cancel_selected()
+    qtbot.waitUntil(lambda: bool(deleted), timeout=5000)
+    assert writer.cancelled == [9250] and deleted == [[9250]]
+    assert warned and "Wint #9249: HTTP 400" in warned[0]
+    assert Ledger(config.ledger_path()).cancelled_ids() == {9250}
+
+
+def test_no_cancel_without_a_write_client(qtbot):
+    w = br.BrowserWindow(lambda: FakeClient(), None)
+    qtbot.addWidget(w)
+    assert not w.cancel_act.isVisible()

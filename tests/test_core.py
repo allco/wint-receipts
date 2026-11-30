@@ -545,3 +545,28 @@ def test_claude_found_outside_path(tmp_path, monkeypatch):
     assert recognize.resolve_claude("claude") == "claude"
     with pytest.raises(recognize.RecognitionError, match="Settings"):
         recognize.recognize_png(b"PNG", [])
+
+
+def test_cancelled_receipts_are_not_duplicates_or_uploads(tmp_path):
+    from datetime import date as d
+    from wint_receipts.core.ledger import Ledger
+    from wint_receipts.core.wint import WintClient
+
+    class C(WintClient):
+        def __init__(self):
+            pass
+
+        def receipts(self, **params):
+            return {"Items": [{"Id": 1, "DateTime": "2026-11-14T00:00:00", "State": 2},
+                              {"Id": 2, "DateTime": "2026-11-14T00:00:00", "State": 0}]}
+
+    c = C()
+    assert [r["Id"] for r in c.find_similar(d(2026, 11, 14), 174.0)] == [2]
+    assert [r["Id"] for r in c.find_by_client_id("x")] == [2]
+    ledger = Ledger(tmp_path / "uploads.jsonl")
+    for rid, page in ((3101837, 1), (3101838, 2)):
+        ledger.add(pdf_sha256="s", pdf="p", page=page, client_id=f"c{page}", wint_receipt_id=rid,
+                   date="2026-11-14", amount=174.0, currency="SEK")
+    ledger.add_cancellation(3101837)
+    assert ledger.cancelled_ids() == {3101837}
+    assert ledger.for_page("s", 1) is None and ledger.for_page("s", 2).wint_receipt_id == 3101838

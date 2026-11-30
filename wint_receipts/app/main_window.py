@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import json
 import random
+import uuid
 import traceback
 from pathlib import Path
 
@@ -625,8 +626,12 @@ class MainWindow(QMainWindow):
     def _restore_uploads(self, session: Session) -> None:
         """Pages uploaded before stay uploaded, even if the session file was lost or recreated."""
         ledger = Ledger(config.ledger_path())
+        cancelled = ledger.cancelled_ids()
         for p in session.pages:
-            if p.wint_receipt_id is None and (e := ledger.for_page(session.pdf_sha256, p.index)):
+            if p.wint_receipt_id is not None and p.wint_receipt_id in cancelled:
+                p.error = f"Its Wint receipt #{p.wint_receipt_id} was cancelled; it can be uploaded again"
+                p.status, p.wint_receipt_id, p.client_id = PageStatus.APPROVED, None, str(uuid.uuid4())
+            elif p.wint_receipt_id is None and (e := ledger.for_page(session.pdf_sha256, p.index)):
                 p.status, p.wint_receipt_id, p.client_id, p.deleted = PageStatus.UPLOADED, e.wint_receipt_id, e.client_id, False
 
     def _read_with_ai(self) -> None:
@@ -1214,9 +1219,22 @@ class MainWindow(QMainWindow):
             self._browser.raise_()
             self._browser.activateWindow()
             return
-        self._browser = BrowserWindow(self._client, self.reference, self)
+        self._browser = BrowserWindow(self._client, self.reference, self,
+                                      write_client_factory=lambda: self._client(allow_writes=True))
+        self._browser.receipts_cancelled.connect(self._receipts_cancelled)
         self.log_event("browser_opened")
         self._browser.show()
+
+    def _receipts_cancelled(self, ids: list[int]) -> None:
+        """Receipts cancelled in the browser: pages of the open PDF that became them can be uploaded again."""
+        self.log_event("receipts_cancelled", wint_receipt_ids=ids)
+        if not self.session:
+            return
+        before = {p.index: p.wint_receipt_id for p in self.session.pages}
+        self._restore_uploads(self.session)
+        for p in self.session.pages:
+            if before[p.index] != p.wint_receipt_id:
+                self._after_page_change(p.index)
 
     def _open_address_book(self) -> None:
         if self.reference is None:

@@ -29,22 +29,49 @@ class Entry(BaseModel):
     org: str = ""
 
 
+class Cancellation(BaseModel):
+    ts: str
+    cancelled_receipt_id: int
+
+
 class Ledger:
     def __init__(self, path: Path):
         self.path = path
 
-    def entries(self) -> list[Entry]:
+    def _lines(self) -> list[str]:
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            return self.path.read_text(encoding="utf-8").splitlines()
         except FileNotFoundError:
             return []
-        out = []
-        for line in lines:
+
+    def entries(self) -> list[Entry]:
+        """Uploads whose receipt hasn't been cancelled since."""
+        out, cancelled = [], self.cancelled_ids()
+        for line in self._lines():
             try:
-                out.append(Entry.model_validate_json(line))
+                e = Entry.model_validate_json(line)
             except ValueError:
-                continue  # a damaged line shouldn't hide the others
+                continue  # a cancellation, or a damaged line that shouldn't hide the others
+            if e.wint_receipt_id not in cancelled:
+                out.append(e)
         return out
+
+    def cancelled_ids(self) -> set[int]:
+        out = set()
+        for line in self._lines():
+            if "cancelled_receipt_id" in line:
+                try:
+                    out.add(Cancellation.model_validate_json(line).cancelled_receipt_id)
+                except ValueError:
+                    continue
+        return out
+
+    def add_cancellation(self, receipt_id: int) -> None:
+        c = Cancellation(ts=datetime.now(timezone.utc).isoformat(timespec="seconds"), cancelled_receipt_id=receipt_id)
+        with _lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(c.model_dump_json() + "\n")
 
     def add(self, **fields) -> Entry:
         entry = Entry(ts=datetime.now(timezone.utc).isoformat(timespec="seconds"), **fields)

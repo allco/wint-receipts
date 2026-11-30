@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from .wint import WintClient
 
 PAGE_SIZE = 100
+CANCELED = 2
 LIST_TTL = 600  # seconds
 
 STATES = {0: "Received", 1: "Booked", 2: "Canceled", 3: "Waiting acceptance", 4: "Investigation",

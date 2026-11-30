@@ -28,6 +28,9 @@ class Attachment(NamedTuple):
     data: bytes
 
 
+CANCELED = 2  # ReceiptStateApiModel
+
+
 class WintError(RuntimeError):
     def __init__(self, message: str, status: int | None = None):
         super().__init__(message)
@@ -116,12 +119,15 @@ class WintClient:
         return self.get_json(path, note="list receipts")
 
     def find_by_client_id(self, client_id: str) -> list[dict]:
-        return (self.receipts(ClientId=client_id, NumPerPage=10) or {}).get("Items") or []
+        items = (self.receipts(ClientId=client_id, NumPerPage=10) or {}).get("Items") or []
+        return [r for r in items if r.get("State") != CANCELED]
 
     def find_similar(self, day: date, amount: float) -> list[dict]:
+        """Receipts with the same date and amount; cancelled ones don't count."""
         start = datetime.combine(day, datetime.min.time())
         data = self.receipts(AmountFrom=f"{amount - 0.01:.2f}", AmountTo=f"{amount + 0.01:.2f}", NumPerPage=50)
-        return [r for r in (data or {}).get("Items") or [] if str(r.get("DateTime", "")).startswith(start.date().isoformat())]
+        return [r for r in (data or {}).get("Items") or []
+                if str(r.get("DateTime", "")).startswith(start.date().isoformat()) and r.get("State") != CANCELED]
 
     def reference_data(self) -> ReferenceData:
         c = self.company()
@@ -181,6 +187,10 @@ class WintClient:
     def remove_person(self, person_id: int, name: str = "") -> None:
         self.request("DELETE", f"/api/Receipt/RemoveReceiptPerson/{person_id}",
                      note=f"address book: remove {name or person_id}")
+
+    def cancel_receipt(self, receipt_id: int) -> None:
+        """Wint has no delete: a cancelled receipt stays visible with the state Canceled."""
+        self.request("POST", f"/api/Receipt/Cancel/{receipt_id}", note=f"cancel receipt {receipt_id}")
 
     def replace_person(self, person_id: int, name: str, company: str) -> int:
         """Wint has no edit: add the corrected entry first, then remove the old one, so a failure loses nothing."""
