@@ -624,8 +624,9 @@ def test_participants_suggested_until_confirmed_and_remembered(qtbot, monkeypatc
     monkeypatch.setattr(mw.MainWindow, "_refresh_reference", lambda self: None)
     real_render = mw.pdf.render_png
     monkeypatch.setattr(mw.pdf, "render_png", lambda path, index, dpi=200, rotation=0, max_side=None: real_render(path, index, 30))
+    totals = iter([500.0, 420.0, 380.0])  # separate visits, not duplicates
     monkeypatch.setattr(mw.recognize, "recognize_png", lambda png, categories, **kw: recognize.RecognitionResult(
-        Recognition(page_kind=PageKind.RECEIPT, date="2026-10-20", total=500.0, currency="SEK",
+        Recognition(page_kind=PageKind.RECEIPT, date="2026-10-20", total=next(totals), currency="SEK",
                     supplier_name="Mr Wok", category_id=8), 0.01))
     offered = []
     monkeypatch.setattr(mw.random, "choice", lambda people: offered.append([x.name for x in people]) or people[0])
@@ -955,3 +956,34 @@ def test_page_of_a_deleted_receipt_can_be_uploaded_again(window):
     window._receipts_cancelled([777])
     assert p.status is PageStatus.APPROVED and p.wint_receipt_id is None and p.client_id != old_client_id
     assert "#777 was cancelled" in p.error and "☁" not in window.page_list.item(0).text()
+
+
+def test_payment_slip_next_to_its_receipt_is_marked_duplicate(qtbot, monkeypatch, sample_pdf):
+    monkeypatch.setattr(mw.MainWindow, "_refresh_reference", lambda self: None)
+    real_render = mw.pdf.render_png
+    monkeypatch.setattr(mw.pdf, "render_png", lambda path, index, dpi=200, rotation=0, max_side=None: real_render(path, index, 30))
+    kinds = iter([PageKind.PAYMENT_SLIP, PageKind.RECEIPT, PageKind.RECEIPT])
+    totals = iter([174.0, 174.0, 99.0])
+    monkeypatch.setattr(mw.recognize, "recognize_png", lambda png, categories, **kw: recognize.RecognitionResult(
+        Recognition(page_kind=next(kinds), date="2026-11-14", total=next(totals), currency="SEK",
+                    supplier_name="Weindels Konditori", supplier_org_number="556651-4583", category_id=7), 0.01))
+    w = mw.MainWindow(Settings(parallel_recognitions=1))
+    qtbot.addWidget(w)
+    w._reference_loaded("reference", REF)
+    w.open_pdf(sample_pdf)
+    qtbot.waitUntil(lambda: all(p.status is not PageStatus.RECOGNIZING for p in w.session.pages), timeout=10000)
+    slip, receipt, other = w.session.pages
+    assert slip.status is PageStatus.DUPLICATE and slip.duplicate_of == 1
+    assert receipt.status is PageStatus.NEEDS_REVIEW and other.status is PageStatus.NEEDS_REVIEW
+    assert "duplicate of page 2 · payment slip" in w.page_list.item(0).text()
+    assert "1 duplicate" in w.status_label.text()
+    # the list menu's Approve leaves the duplicate alone
+    w.page_list.selectAll()
+    actions = {a.text(): a for a in w._page_menu().actions() if not a.isSeparator()}
+    actions["Approve (2)"].trigger()
+    assert slip.status is PageStatus.DUPLICATE and w._approved() == [receipt, other]
+    # the form explains it, and approving it there overrides the duplicate
+    w.page_list.setCurrentRow(0)
+    assert "Same purchase as page 2" in w.form.issues.text()
+    w._approve()
+    assert slip.status is PageStatus.APPROVED and slip.duplicate_of is None

@@ -34,6 +34,7 @@ STATUS = {
     PageStatus.UPLOADING: "#1E88E5",
     PageStatus.UPLOADED: "#455A64",
     PageStatus.FAILED: "#E53935",
+    PageStatus.DUPLICATE: "#9575CD",
 }
 WARNING_TEXT = STATUS[PageStatus.NEEDS_REVIEW]
 ERROR_TEXT = STATUS[PageStatus.FAILED]

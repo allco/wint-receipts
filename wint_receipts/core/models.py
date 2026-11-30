@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 class PageKind(StrEnum):
     RECEIPT = "receipt"
+    PAYMENT_SLIP = "payment_slip"  # card terminal slip: amount and card, no items, no VAT
     CONTINUATION = "continuation"  # second page of the receipt on the previous page
     BLANK = "blank"
     BACK_SIDE = "back_side"
@@ -61,6 +62,7 @@ class PageStatus(StrEnum):
     UPLOADING = "uploading"
     UPLOADED = "uploaded"
     FAILED = "failed"
+    DUPLICATE = "duplicate"  # the same purchase as another page of the PDF
 
 
 class ReceiptDraft(BaseModel):
@@ -116,6 +118,7 @@ class PageState(BaseModel):
     deleted: bool = False
     # Clockwise turn (0/90/180/270) applied when showing, reading and uploading the page; the PDF is untouched.
     rotation: int = 0
+    duplicate_of: int | None = None  # index of the page with the same purchase, while status is DUPLICATE
 
 
 class Session(BaseModel):

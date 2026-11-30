@@ -20,7 +20,7 @@ _STR_OR_NULL = {"type": ["string", "null"]}
 RECOGNITION_SCHEMA: dict = {
     "type": "object",
     "properties": {
-        "page_kind": {"type": "string", "enum": ["receipt", "continuation", "blank", "back_side", "not_a_receipt"]},
+        "page_kind": {"type": "string", "enum": ["receipt", "payment_slip", "continuation", "blank", "back_side", "not_a_receipt"]},
         "date": {**_STR_OR_NULL, "description": "Purchase date, YYYY-MM-DD"},
         "total": {**_NUM_OR_NULL, "description": "Total amount paid incl. VAT"},
         "currency": {**_STR_OR_NULL, "description": "ISO 4217 code, e.g. SEK"},
@@ -54,10 +54,13 @@ Read the image file {image} in the current directory. It is one page of a PDF of
 (usually Swedish). Extract the fields in the JSON schema.
 
 Rules:
-- page_kind: "receipt" for a receipt or invoice; "continuation" if the page clearly continues the
+- page_kind: "receipt" for a receipt or invoice; "payment_slip" for a card terminal slip that only
+  shows the payment (amount, card, approval code, often "EJ KVITTO PÅ KÖP", "KORTKÖP", "Kundens
+  exemplar") without the items bought or VAT; "continuation" if the page clearly continues the
   receipt on the previous page (no header, starts mid-list); "back_side" for the back of a receipt;
-  "blank" for an empty page; otherwise "not_a_receipt". For anything but "receipt", leave the other
-  fields null/empty and explain in notes.
+  "blank" for an empty page; otherwise "not_a_receipt". For a payment slip fill date, total,
+  currency, supplier and org number as for a receipt. For any other kind but "receipt", leave the
+  other fields null/empty and explain in notes.
 - date: the purchase date, YYYY-MM-DD. Swedish receipts often write 2026-10-20 or 20.10.26.
 - total: the amount actually paid, including VAT ("Totalt", "Att betala", "Summa"). Not the
   subtotal, not a VAT line, not change given back. Decimal commas are decimal points.

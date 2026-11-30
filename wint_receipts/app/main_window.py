@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from ..core import browse, checks, config, pdf, reclog, recognize, upload
+from ..core import browse, checks, config, duplicates, pdf, reclog, recognize, upload
 from ..core.learnings import Learnings
 from ..core.ledger import Ledger
 from ..core.config import Settings
@@ -40,7 +40,7 @@ STATUS_COLORS = theme.STATUS
 STATUS_LABELS = {
     PageStatus.NEW: "waiting", PageStatus.RECOGNIZING: "AI reading", PageStatus.NEEDS_REVIEW: "needs review",
     PageStatus.APPROVED: "approved", PageStatus.SKIPPED: "skipped", PageStatus.UPLOADING: "uploading",
-    PageStatus.UPLOADED: "uploaded", PageStatus.FAILED: "failed",
+    PageStatus.UPLOADED: "uploaded", PageStatus.FAILED: "failed", PageStatus.DUPLICATE: "duplicate",
 }
 REFERENCE_CACHE = "reference.json"
 DISPLAY_DPI = 150
@@ -194,8 +194,8 @@ class MainWindow(QMainWindow):
         self.list_empty = es.EmptyState(
             es.PAGES_SVG, "Pages", "Every page of the PDF shows up here with its date, amount and supplier.",
             width_em=8)
-        for s in (PageStatus.NEEDS_REVIEW, PageStatus.APPROVED, PageStatus.UPLOADED, PageStatus.SKIPPED,
-                  PageStatus.FAILED):
+        for s in (PageStatus.NEEDS_REVIEW, PageStatus.APPROVED, PageStatus.UPLOADED, PageStatus.DUPLICATE,
+                  PageStatus.SKIPPED, PageStatus.FAILED):
             self.list_empty.add_row(STATUS_LABELS[s], icon=es.status_dot(STATUS_COLORS[s], 16, s is PageStatus.UPLOADED))
         self.image_empty = es.EmptyState(
             es.RECEIPTS_SVG, "Open a PDF of scanned receipts",
@@ -476,6 +476,9 @@ class MainWindow(QMainWindow):
             detail = f"attached to page {owner + 1}"
         elif p.status is PageStatus.SKIPPED:
             detail = p.recognition.page_kind.value.replace("_", " ") if p.recognition else "skipped"
+        elif p.status is PageStatus.DUPLICATE and p.duplicate_of is not None:
+            slip = p.recognition is not None and p.recognition.page_kind is PageKind.PAYMENT_SLIP
+            detail = f"duplicate of page {p.duplicate_of + 1}" + (" · payment slip" if slip else "")
         elif d and (d.date or d.amount):
             detail = " · ".join(x for x in (
                 d.date.isoformat() if d.date else "?",
@@ -490,7 +493,7 @@ class MainWindow(QMainWindow):
         item.setText(f"{index + 1}.  {detail}")
         item.setIcon(es.status_dot(STATUS_COLORS[p.status], 14 if p.status is PageStatus.UPLOADED else 12,
                                    check=p.status is PageStatus.UPLOADED))
-        dim = p.status is PageStatus.SKIPPED or owner is not None
+        dim = p.status in (PageStatus.SKIPPED, PageStatus.DUPLICATE) or owner is not None
         item.setForeground(QBrush(self.palette().color(
             QPalette.ColorRole.PlaceholderText if dim else QPalette.ColorRole.Text)))
         item.setToolTip(p.error or STATUS_LABELS[p.status])
@@ -735,7 +738,7 @@ class MainWindow(QMainWindow):
         p.draft = ReceiptDraft.from_recognition(rec, index, self._default_payment_method())
         if keep_pages:
             p.draft.pages = keep_pages
-        if self.learnings and rec.page_kind is PageKind.RECEIPT:
+        if self.learnings and rec.page_kind in (PageKind.RECEIPT, PageKind.PAYMENT_SLIP):
             applied = self.learnings.apply(p.draft.supplier_name, rec.supplier_org_number, p.draft.category_id)
             p.draft.supplier_name = applied.supplier_name or ""
             p.draft.category_id = applied.category_id
@@ -755,9 +758,29 @@ class MainWindow(QMainWindow):
             if index == self._current_index():
                 self._step_away_from(index)
             self.statusBar().showMessage(f"Page {index + 1} is blank and was left out of the list", 6000)
+        p.duplicate_of = None
         self._suggest_participants(p)
         self._fill_reason(p)
         self._after_page_change(index)
+        self._mark_duplicates()
+
+    def _mark_duplicates(self) -> None:
+        """A payment slip next to its receipt, or a receipt scanned twice, becomes a duplicate and isn't
+        uploaded. Only pages still waiting for review change; approving a duplicate overrides it."""
+        if not self.session:
+            return
+        dups = duplicates.find_duplicates(self.session.pages)
+        for p in self.session.pages:
+            keep = dups.get(p.index)
+            if keep is not None and p.status is PageStatus.NEEDS_REVIEW:
+                p.status, p.duplicate_of = PageStatus.DUPLICATE, keep
+            elif p.status is PageStatus.DUPLICATE and keep is None:
+                p.status, p.duplicate_of = PageStatus.NEEDS_REVIEW, None
+            elif p.status is PageStatus.DUPLICATE:
+                p.duplicate_of = keep
+            else:
+                continue
+            self._after_page_change(p.index)
 
     def _recognition_failed(self, index: int, msg: str) -> None:
         p = self._page(index)
@@ -787,6 +810,11 @@ class MainWindow(QMainWindow):
         if p.draft is None:
             return []
         issues = checks.check(p.draft, self.reference, p.recognition)
+        if p.status is PageStatus.DUPLICATE and p.duplicate_of is not None:
+            issues.insert(0, checks.Issue(
+                checks.Level.WARNING, "pages",
+                f"Same purchase as page {p.duplicate_of + 1} (same date and amount), so this page won't be "
+                "uploaded. Approve it only if it's a separate purchase"))
         return issues
 
     def _run_checks(self) -> None:
@@ -802,7 +830,7 @@ class MainWindow(QMainWindow):
         p = self._page(index)
         if p is None or p.draft is None or self._owner_of(index) is not None:
             return
-        if p.status not in (PageStatus.NEEDS_REVIEW, PageStatus.FAILED, PageStatus.APPROVED):
+        if p.status not in (PageStatus.NEEDS_REVIEW, PageStatus.FAILED, PageStatus.APPROVED, PageStatus.DUPLICATE):
             return
         p.draft = self.form.read_draft(p.draft)
         if self.form.date_text_invalid() or not self._approve_page(p):
@@ -843,6 +871,7 @@ class MainWindow(QMainWindow):
             return False
         p.status = PageStatus.APPROVED
         p.error = None
+        p.duplicate_of = None
         if p.draft.participants_suggested:  # approving is the user's confirmation
             p.draft.participants_suggested, p.draft.participants_reviewed = False, True
         learned = self._learn_from(p)

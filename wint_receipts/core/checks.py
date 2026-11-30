@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 
-from .models import ME_ID, ReceiptDraft, Recognition, ReferenceData
+from .models import ME_ID, PageKind, ReceiptDraft, Recognition, ReferenceData
 
 SWEDISH_VAT_RATES = {0.0, 6.0, 12.0, 25.0}
 TOLERANCE = 0.02
@@ -73,6 +73,9 @@ def check(
         err("category", "Category is not one of the company's receipt categories")
 
     category = next((c for c in (reference.categories if reference else []) if c.id == draft.category_id), None)
+    if recognition is not None and recognition.page_kind is PageKind.PAYMENT_SLIP:
+        warn("pages", "This is a card payment slip, not a receipt: it has no VAT. "
+                      "Use the real receipt instead if you have it")
     if category and is_representation(category.name) and len(draft.persons) < MIN_PARTICIPANTS:
         err("persons", f"Representation needs at least {MIN_PARTICIPANTS} participants "
                        f"({len(draft.persons)} so far)")
