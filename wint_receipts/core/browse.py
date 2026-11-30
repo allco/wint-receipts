@@ -17,6 +17,9 @@ from .wint import WintClient
 
 PAGE_SIZE = 100
 CANCELED = 2
+RECEIVED = 0  # the only state Wint lets the API cancel; booked receipts need Wint support
+NOT_CANCELLABLE = ("Wint has already booked it. Only Wint can reverse a booked receipt: "
+                   "ask them in the Wint app's chat (support).")
 LIST_TTL = 600  # seconds
 
 STATES = {0: "Received", 1: "Booked", 2: "Canceled", 3: "Waiting acceptance", 4: "Investigation",

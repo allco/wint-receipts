@@ -30,7 +30,7 @@ def pdf_bytes(pages=2) -> bytes:
 
 def item(n: int, **kw) -> dict:
     return {"Id": 9000 + n, "SerialNumber": n, "DateTime": f"2026-10-{(n % 28) + 1:02d}T00:00:00", "Amount": 10.0 * n,
-            "Currency": "SEK", "CategoryName": "Parkering", "PaymentMethodName": "Eget utlägg", "State": 1,
+            "Currency": "SEK", "CategoryName": "Parkering", "PaymentMethodName": "Eget utlägg", "State": 1 if n % 3 == 0 else 0,
             "PaymentState": n % 2, "CreatedByPersonName": "Ada", "Persons": [{"Name": "Bob"}],
             "Attachments": [{"Id": 70 + n, "ContentType": "application/pdf", "Data": None}], **kw}
 
@@ -72,7 +72,7 @@ def test_query_params():
 
 def test_row_from_api_and_search():
     r = browse.Row.from_api(item(5, Comment="Lunch with client", Intent="collaboration discussion"))
-    assert (r.serial, r.date, r.amount, r.state_name, r.paid, r.persons) == (5, "2026-10-06", 50.0, "Booked", True, ["Bob"])
+    assert (r.serial, r.date, r.amount, r.state_name, r.paid, r.persons) == (5, "2026-10-06", 50.0, "Received", True, ["Bob"])
     assert r.attachments == [(75, "application/pdf")]
     assert r.matches("lunch parkering") and r.matches("50.00") and not r.matches("taxi")
 
@@ -210,7 +210,7 @@ class WriteClient(FakeClient):
 
     def cancel_receipt(self, rid):
         if rid in self.fail_ids:
-            raise RuntimeError("HTTP 400: booked receipts can't be cancelled")
+            raise RuntimeError('HTTP 400 [{"Code":"ReceiptNotAvailableOrUnAuthorized"}]')
         self.cancelled.append(rid)
 
 
@@ -218,14 +218,15 @@ def test_cancel_in_wint_after_confirming(qtbot, monkeypatch):
     from PySide6.QtCore import QItemSelectionModel
     from wint_receipts.core import config
     from wint_receipts.core.ledger import Ledger
-    reader, writer = FakeClient(), WriteClient(fail_ids={9249})
+    reader, writer = FakeClient(), WriteClient(fail_ids={9248})
     w = br.BrowserWindow(lambda: reader, None, write_client_factory=lambda: writer)
     qtbot.addWidget(w)
     w.show()
     qtbot.waitUntil(lambda: len(w.model.rows) >= 100, timeout=5000)
-    w.table.selectRow(0)
-    w.table.selectionModel().select(w.proxy.index(1, 0), QItemSelectionModel.SelectionFlag.Select
-                                    | QItemSelectionModel.SelectionFlag.Rows)
+    w.table.selectRow(0)  # #250 received, #249 booked, #248 received but Wint refuses it
+    for row in (1, 2):
+        w.table.selectionModel().select(w.proxy.index(row, 0), QItemSelectionModel.SelectionFlag.Select
+                                        | QItemSelectionModel.SelectionFlag.Rows)
     answers = iter(["Keep", "Confirm"])
     asked, warned = [], []
     monkeypatch.setattr(br.QMessageBox, "exec", lambda box: asked.append(box.text()))
@@ -237,12 +238,13 @@ def test_cancel_in_wint_after_confirming(qtbot, monkeypatch):
     w.receipts_cancelled.connect(deleted.append)
     current = next(answers)
     w.cancel_selected()  # the user says Keep: nothing is sent
-    assert "Cancel 2 receipts in Wint?" in asked[0] and "#250" in asked[0] and writer.cancelled == []
+    assert "Cancel 2 receipts in Wint?" in asked[0] and "#250" in asked[0] and "#249" not in asked[0]
+    assert writer.cancelled == []
     current = next(answers)
     w.cancel_selected()
     qtbot.waitUntil(lambda: bool(deleted), timeout=5000)
     assert writer.cancelled == [9250] and deleted == [[9250]]
-    assert warned and "Wint #9249: HTTP 400" in warned[0]
+    assert warned and "Wint #9248: can't be cancelled any more" in warned[0] and "Wint support" not in warned[0]
     assert Ledger(config.ledger_path()).cancelled_ids() == {9250}
 
 
@@ -250,3 +252,16 @@ def test_no_cancel_without_a_write_client(qtbot):
     w = br.BrowserWindow(lambda: FakeClient(), None)
     qtbot.addWidget(w)
     assert not w.cancel_act.isVisible()
+
+
+def test_booked_receipts_are_not_offered_for_cancelling(qtbot, monkeypatch):
+    writer = WriteClient()
+    w = br.BrowserWindow(lambda: FakeClient(), None, write_client_factory=lambda: writer)
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitUntil(lambda: len(w.model.rows) >= 100, timeout=5000)
+    w.table.selectRow(1)  # #249: booked
+    told = []
+    monkeypatch.setattr(br.QMessageBox, "information", lambda *a: told.append(a[2]))
+    w.cancel_selected()
+    assert told and "#249 can't be cancelled" in told[0] and "booked" in told[0] and writer.cancelled == []

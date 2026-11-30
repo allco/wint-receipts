@@ -499,7 +499,7 @@ class BrowserWindow(QMainWindow):
             if self.table.currentIndex().row() < 0:
                 self.table.selectRow(0)
         self._update_count()
-        QTimer.singleShot(0, self._maybe_load_more)  # a tall window may not have a scroll bar yet
+        QTimer.singleShot(0, self, self._maybe_load_more)  # a tall window may not have a scroll bar yet
 
     def _page_failed(self, gen: int, msg: str) -> None:
         if gen != self._generation:
@@ -648,23 +648,35 @@ class BrowserWindow(QMainWindow):
         if self._write_client_factory is None or not self._selected_rows():
             return
         menu = QMenu(self)
-        rows = [r for r in self._selected_rows() if r.state != browse.CANCELED]
+        menu.setToolTipsVisible(True)
+        rows = [r for r in self._selected_rows() if r.state == browse.RECEIVED]
         act = menu.addAction(f"Cancel {len(rows)} receipts in Wint…" if len(rows) != 1
                              else "Cancel receipt in Wint…", self.cancel_selected)
         act.setEnabled(bool(rows))
+        if not rows:
+            act.setToolTip("Only receipts Wint hasn't booked yet can be cancelled. " + browse.NOT_CANCELLABLE)
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def cancel_selected(self) -> None:
         """Cancel the selected receipts in Wint, after asking. Wint has no delete; they stay as Canceled."""
-        rows = [r for r in self._selected_rows() if r.state != browse.CANCELED]
-        if self._write_client_factory is None or not rows:
+        selected = self._selected_rows()
+        rows = [r for r in selected if r.state == browse.RECEIVED]
+        booked = [r for r in selected if r.state not in (browse.RECEIVED, browse.CANCELED)]
+        if self._write_client_factory is None or not selected:
+            return
+        if not rows:
+            if booked:
+                QMessageBox.information(self, "Cancel in Wint", f"#{booked[0].serial} can't be cancelled. "
+                                        + browse.NOT_CANCELLABLE)
             return
         listed = "\n".join(f"#{r.serial}  {r.date}  {r.amount:,.2f} {r.currency}  {r.category}".replace(",", " ")
                            for r in rows[:15]) + (f"\n… and {len(rows) - 15} more" if len(rows) > 15 else "")
         box = QMessageBox(QMessageBox.Icon.Warning, "Cancel in Wint",
                           f"Cancel {len(rows)} receipt{'s' if len(rows) != 1 else ''} in Wint?\n\n{listed}", parent=self)
+        skipped = (f"\n\nLeft as they are, because Wint has booked them: "
+                   + ", ".join(f"#{r.serial}" for r in booked)) if booked else ""
         box.setInformativeText("They stay visible in Wint, marked Canceled, and can't be booked any more. "
-                               "This changes your real bookkeeping.")
+                               "This changes your real bookkeeping." + skipped)
         confirm = box.addButton("Cancel receipts" if len(rows) != 1 else "Cancel receipt",
                                 QMessageBox.ButtonRole.DestructiveRole)
         keep = box.addButton("Keep", QMessageBox.ButtonRole.RejectRole)
@@ -688,7 +700,10 @@ class BrowserWindow(QMainWindow):
                         client.cancel_receipt(rid)
                         done.append(rid)
                     except Exception as e:  # noqa: BLE001 - reported per receipt
-                        failed.append((rid, str(e) or type(e).__name__))
+                        msg = str(e) or type(e).__name__
+                        if "ReceiptNotAvailableOrUnAuthorized" in msg:
+                            msg = "can't be cancelled any more. " + browse.NOT_CANCELLABLE
+                        failed.append((rid, msg))
             finally:
                 client.close()
             return done, failed
