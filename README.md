@@ -121,6 +121,10 @@ anything, so a retried upload doesn't create duplicates.
   counted by Wint over all of them, not only the loaded ones. With two or more rows selected
   (Ctrl/Shift+click), the selection's count and total; while searching, the matches'.
 - **Preview:** the selected receipt's details and its attachment, every page of it.
+- **Cancel in Wint:** right-click selected receipts (or press Del) to cancel them, after a
+  confirmation. Wint has no delete: cancelled receipts stay visible, marked *Canceled*. A page of an
+  open PDF that had become a cancelled receipt goes back to *approved* and can be uploaded again, and
+  cancelled receipts no longer count as duplicates.
 - **Cache:** lists are cached for 10 minutes and attachments for good, in the temp folder
   (`/tmp/wint-receipts-<uid>` on Linux). **Refresh** (F5) skips the cache.
 - A progress bar in the status bar shows while receipts load, and the preview shows one while an
