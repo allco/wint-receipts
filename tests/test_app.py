@@ -913,3 +913,29 @@ def test_ovrigt_gets_a_description_sent_as_intent(window):
     assert not form.reason.isVisibleTo(form) and p.draft.intent == ""
     form.category.setCurrentIndex(form.category.findData(8))
     assert label() == "Reason" and form.reason.text() == "collaboration discussion"
+
+
+def test_approving_unopened_representation_pages_from_the_menu(window, monkeypatch):
+    from PySide6.QtCore import QItemSelectionModel
+    from wint_receipts.core.models import Person
+    ref = REF.model_copy(update={"categories": [Category(id=7, name="Parkering"), Category(id=8, name="Representation")],
+                                 "me": Person(id=0, name="Ada Lovelace")})
+    window._reference_loaded("reference", ref)
+    window._restore_all()
+    s = window.session
+    for p in s.pages[1:]:  # never shown in the form: their reason exists only in the draft
+        p.draft = s.pages[0].draft.model_copy(update={"pages": [p.index], "category_id": 8, "intent": "",
+                                                      "persons": [Person(id=0, name="Ada Lovelace"), Person(id=5, name="Bob")]})
+        p.status = PageStatus.NEEDS_REVIEW
+    s.pages[2].draft.persons = s.pages[2].draft.persons[:1]  # a real error: only one participant
+    warned = []
+    monkeypatch.setattr(mw.QMessageBox, "warning", lambda *a: warned.append(a[2]))
+    lst = window.page_list
+    lst.setCurrentRow(0)
+    for i in (1, 2):
+        lst.selectionModel().select(lst.model().index(i, 0), QItemSelectionModel.SelectionFlag.Select)
+    actions = {a.text(): a for a in window._page_menu().actions() if not a.isSeparator()}
+    actions["Approve (3)"].trigger()
+    assert [p.status for p in s.pages] == [PageStatus.APPROVED, PageStatus.APPROVED, PageStatus.NEEDS_REVIEW]
+    assert s.pages[1].draft.intent == "collaboration discussion"
+    assert warned and "Page 3: Representation needs at least 2 participants" in warned[0]

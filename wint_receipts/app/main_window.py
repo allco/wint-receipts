@@ -495,6 +495,13 @@ class MainWindow(QMainWindow):
         item.setToolTip(p.error or STATUS_LABELS[p.status])
         item.setHidden(p.deleted)
 
+    def _fill_reason(self, p: PageState) -> None:
+        """Representation gets the usual reason in the draft itself, not only in the form: pages approved
+        from the list menu are never shown in the form."""
+        d = p.draft
+        if d is not None and not d.intent.strip() and checks.is_representation(self._category_name(d.category_id)):
+            d.intent = checks.DEFAULT_REASON
+
     def _suggest_participants(self, p: PageState) -> bool:
         """Pre-tick one guest on a representation receipt: the last one for this supplier, else a random
         person from the address book. It stays marked as a suggestion until the user approves."""
@@ -744,6 +751,7 @@ class MainWindow(QMainWindow):
                 self._step_away_from(index)
             self.statusBar().showMessage(f"Page {index + 1} is blank and was left out of the list", 6000)
         self._suggest_participants(p)
+        self._fill_reason(p)
         self._after_page_change(index)
 
     def _recognition_failed(self, index: int, msg: str) -> None:
@@ -817,13 +825,15 @@ class MainWindow(QMainWindow):
                 if self._approve_page(p):
                     done += 1
                 else:
-                    blocked.append(i + 1)
-        msg = f"Approved {done} page{'s' if done != 1 else ''}"
+                    first = next(x.message for x in self._issues(p) if x.level is checks.Level.ERROR)
+                    blocked.append(f"Page {i + 1}: {first}")
+        self.statusBar().showMessage(f"Approved {done} page{'s' if done != 1 else ''}", 8000)
         if blocked:
-            msg += f"; not approved (fix the errors first): page {', '.join(map(str, blocked))}"
-        self.statusBar().showMessage(msg, 8000)
+            QMessageBox.warning(self, "Approve", f"Approved {done}. Not approved, fix these first:\n\n"
+                                + "\n".join(blocked))
 
     def _approve_page(self, p: PageState) -> bool:
+        self._fill_reason(p)
         if checks.blocking(self._issues(p)):
             return False
         p.status = PageStatus.APPROVED
