@@ -524,3 +524,24 @@ def test_ledger_records_and_finds_uploads(tmp_path):
     assert lg.for_page("abc", 0).wint_receipt_id == 10
     assert [e.wint_receipt_id for e in lg.same_receipt("2026-10-18", 660.0)] == [10]
     assert lg.same_receipt("2026-10-18", 660.0, exclude_client_id="c1") == []
+
+
+def test_claude_found_outside_path(tmp_path, monkeypatch):
+    import os
+    import stat
+    import sys
+    if sys.platform == "win32":
+        pytest.skip("POSIX executables only")
+    home = tmp_path / "home"
+    exe = home / ".local" / "bin" / "claude"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(recognize.Path, "home", lambda: home)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # what a desktop launcher typically gives
+    assert recognize.resolve_claude("claude") == str(exe)
+    assert recognize.resolve_claude("/nowhere/claude") == "/nowhere/claude"  # an explicit path is kept
+    exe.unlink()
+    assert recognize.resolve_claude("claude") == "claude"
+    with pytest.raises(recognize.RecognitionError, match="Settings"):
+        recognize.recognize_png(b"PNG", [])

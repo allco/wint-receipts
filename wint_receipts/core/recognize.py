@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -113,9 +114,28 @@ def build_prompt(image_name: str, categories: Sequence[Category], learnings: str
     return prompt
 
 
+def claude_install_dirs() -> list[Path]:
+    """Where the claude CLI's installers put it. A desktop launcher often starts the app with a PATH
+    that has none of these."""
+    home = Path.home()
+    dirs = [home / ".local" / "bin", home / ".claude" / "local", home / ".npm-global" / "bin",
+            home / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    dirs += sorted((home / ".nvm" / "versions" / "node").glob("*/bin"), reverse=True)
+    if appdata := os.environ.get("APPDATA"):
+        dirs.append(Path(appdata) / "npm")
+    return dirs
+
+
 def resolve_claude(claude_path: str) -> str:
-    """Full path of the claude CLI; finds claude.exe / claude.cmd on Windows too."""
-    return shutil.which(claude_path) or claude_path
+    """Full path of the claude CLI: as given, else on PATH (claude.exe / claude.cmd on Windows too),
+    else in the usual install folders."""
+    if found := shutil.which(claude_path):
+        return found
+    if Path(claude_path).name == claude_path:
+        extra = os.pathsep.join(str(d) for d in claude_install_dirs() if d.is_dir())
+        if extra and (found := shutil.which(claude_path, path=extra)):
+            return found
+    return claude_path
 
 
 def build_command(claude_path: str, model: str) -> list[str]:
@@ -171,7 +191,8 @@ def recognize_png(
             proc = subprocess.Popen(cmd, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, encoding="utf-8")
         except FileNotFoundError as e:
-            raise RecognitionError(f"claude CLI not found at {claude_path!r}") from e
+            raise RecognitionError(f"claude CLI not found at {claude_path!r}; set its full path in "
+                                   "Settings → Recognition → claude command") from e
         with _running_lock:
             _running.add(proc)
         try:
