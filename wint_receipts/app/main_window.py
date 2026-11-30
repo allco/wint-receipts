@@ -1,14 +1,15 @@
 """Main window: page list | page image | receipt form."""
 from __future__ import annotations
 
+import html
 import json
 import random
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, QThreadPool, QTimer, Qt
+from PySide6.QtCore import QEvent, QSize, QThreadPool, QTimer, QUrl, Qt
 from shiboken6 import isValid
-from PySide6.QtGui import QAction, QBrush, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QAction, QBrush, QDesktopServices, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QFileDialog, QFrame, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
     QHBoxLayout, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
@@ -172,6 +173,8 @@ class MainWindow(QMainWindow):
         self.upload_busy.hide()
         self.statusBar().addPermanentWidget(self.upload_busy)
         self.status_label = QLabel()
+        self.status_label.setTextFormat(Qt.TextFormat.RichText)
+        self.status_label.linkActivated.connect(self._open_event_log)
         self.statusBar().addPermanentWidget(self.status_label)
         self._update_status()
         self._sync_panes()
@@ -1240,15 +1243,31 @@ class MainWindow(QMainWindow):
                 self.log_event("error", where="save session", error=str(e))
                 self.statusBar().showMessage(f"Could not save session: {e}", 10000)
 
+    def _open_event_log(self, _link: str = "") -> None:
+        """The failed count links here: the event log has each failure's error and traceback."""
+        path = self.settings.recognition_log_path()
+        if path is None or not path.exists():
+            QMessageBox.information(self, "Event log", "There is no event log yet; it's turned on in Settings.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
     def _update_status(self) -> None:
         ref = self.reference
-        parts = [ref.company_name if ref else "not connected to Wint"]
+        parts = [html.escape(ref.company_name) if ref else "not connected to Wint"]
         if self.session:
             counts: dict[PageStatus, int] = {}
             for p in self.session.pages:
                 if not p.deleted:
                     counts[p.status] = counts.get(p.status, 0) + 1
-            parts.append(", ".join(f"{n} {STATUS_LABELS[s]}" for s, n in counts.items()))
+            log = self.settings.recognition_log_path()
+
+            def count(s: PageStatus, n: int) -> str:
+                text = f"{n} {STATUS_LABELS[s]}"
+                if s is PageStatus.FAILED and log is not None:
+                    return f"<a href='event-log' style='color:{theme.ERROR_TEXT}'>{text}</a>"
+                return html.escape(text)
+
+            parts.append(", ".join(count(s, n) for s, n in counts.items()))
             cost = sum(p.recognition_cost_usd or 0 for p in self.session.pages)
             if cost:
                 parts.append(f"AI cost ${cost:.2f}")

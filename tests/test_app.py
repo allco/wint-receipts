@@ -877,3 +877,16 @@ def test_only_one_remembered_guest_is_suggested(qtbot, monkeypatch, sample_pdf, 
     w.open_pdf(sample_pdf)
     qtbot.waitUntil(lambda: all(p.status is not PageStatus.RECOGNIZING for p in w.session.pages), timeout=10000)
     assert [x.name for x in w.session.pages[0].draft.persons] == ["Ada Lovelace", "Anna"]
+
+
+def test_failed_count_links_to_the_event_log(window, monkeypatch, tmp_path):
+    opened = []
+    monkeypatch.setattr(mw.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    window.session.pages[0].status = PageStatus.FAILED
+    window._update_status()
+    assert "<a href='event-log'" in window.status_label.text() and "1 failed</a>" in window.status_label.text()
+    window.status_label.linkActivated.emit("event-log")
+    assert opened == [str(tmp_path / "cache" / "wint-receipts" / "recognition.log")]
+    window.settings = window.settings.model_copy(update={"recognition_log_enabled": False})
+    window._update_status()
+    assert "<a " not in window.status_label.text() and "1 failed" in window.status_label.text()
