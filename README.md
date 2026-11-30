@@ -128,7 +128,9 @@ anything, so a retried upload doesn't create duplicates.
   (Ctrl/Shift+click), the selection's count and total; while searching, the matches'.
 - **Preview:** the selected receipt's details and its attachment, every page of it.
 - **Cancel in Wint:** right-click selected receipts (or press Del) to cancel them, after a
-  confirmation. Wint has no delete: cancelled receipts stay visible, marked *Canceled*. A page of an
+  confirmation. Wint has no delete: cancelled receipts stay visible, marked *Canceled*. Only receipts
+  Wint hasn't booked yet (*Received*) can be cancelled, and Wint often books a new receipt within
+  minutes; a booked one can only be reversed by Wint, so ask them in the Wint app's chat. A page of an
   open PDF that had become a cancelled receipt goes back to *approved* and can be uploaded again, and
   cancelled receipts no longer count as duplicates.
 - **Cache:** lists are cached for 10 minutes and attachments for good, in the temp folder

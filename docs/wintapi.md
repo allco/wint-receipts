@@ -165,7 +165,11 @@ One receipt was created for real (`POST /api/Receipt` → `3026953`, 660 SEK Rep
 - **`ClientId`**: `GET /api/Receipt?ClientId=…` finds the receipt, although `GET /api/Receipt/{id}` shows
   `ClientId: null`. So `ClientId` works as a retry/idempotency key.
 - **Duplicates:** there's no delete. `POST /api/Receipt/Cancel/{id}` leaves the receipt visible as
-  *Canceled* (state 2). So check before creating: `ClientId` first, then same date + amount
+  *Canceled* (state 2). It only works before Wint books the receipt: on a *Booked* one (state 1) it
+  returns `400 [{"Code":"ReceiptNotAvailableOrUnAuthorized"}]`. Seen 2026-11-30: Wint booked a receipt
+  automatically about 2 minutes after it was uploaded (`StateLogs` shows no person on the change).
+  A booked receipt has a voucher (`GET /api/Receipt/Transactions/{id}`); reversing it is a support
+  request (`POST /api/Support`, the chat in the Wint app). So check before creating: `ClientId` first, then same date + amount
   (`AmountFrom`/`AmountTo`).
 
 ## Receipts (kvitton) — guide
