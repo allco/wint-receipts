@@ -987,3 +987,24 @@ def test_payment_slip_next_to_its_receipt_is_marked_duplicate(qtbot, monkeypatch
     assert "Same purchase as page 2" in w.form.issues.text()
     w._approve()
     assert slip.status is PageStatus.APPROVED and slip.duplicate_of is None
+
+
+def test_reload_wint_data_shows_progress_and_missing_login(qtbot, monkeypatch):
+    real_refresh = mw.MainWindow._refresh_reference
+    monkeypatch.setattr(mw.MainWindow, "_refresh_reference", lambda self: None)
+    w = mw.MainWindow(Settings())
+    qtbot.addWidget(w)
+
+    asked = []
+    monkeypatch.setattr(mw.QMessageBox, "question",
+                        lambda *a: asked.append(a[2]) or mw.QMessageBox.StandardButton.No)
+    monkeypatch.setattr(w, "_client", lambda allow_writes=False: None)
+    w.reload_action.trigger()
+    assert "API key" in asked[0]
+
+    monkeypatch.setattr(w, "_client", lambda allow_writes=False: object())
+    monkeypatch.setattr(w, "_run", lambda *a: None)  # the job stays in flight
+    real_refresh(w)
+    assert not w.reference_busy.isHidden() and not w.reload_action.isEnabled()
+    w._reference_failed("reference", "offline")
+    assert w.reference_busy.isHidden() and w.reload_action.isEnabled()

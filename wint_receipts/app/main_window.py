@@ -173,6 +173,18 @@ class MainWindow(QMainWindow):
             up.addWidget(w)
         self.upload_busy.hide()
         self.statusBar().addPermanentWidget(self.upload_busy)
+        # Loading categories etc. from Wint; no steps to count, so the bar just moves.
+        self.reference_busy = QWidget()
+        ref_row = QHBoxLayout(self.reference_busy)
+        ref_row.setContentsMargins(0, 0, 0, 0)
+        ref_bar = QProgressBar()
+        ref_bar.setRange(0, 0)
+        ref_bar.setTextVisible(False)
+        ref_bar.setFixedWidth(120)
+        ref_row.addWidget(QLabel("Loading Wint data…"))
+        ref_row.addWidget(ref_bar)
+        self.reference_busy.hide()
+        self.statusBar().addPermanentWidget(self.reference_busy)
         self.status_label = QLabel()
         self.status_label.setTextFormat(Qt.TextFormat.RichText)
         self.status_label.linkActivated.connect(self._open_event_log)
@@ -307,7 +319,7 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         act("Wint receipts", self._open_browser, "Ctrl+B", tip="Browse the receipts already in Wint")
         act("Address book", self._open_address_book, tip="Add, edit or remove the people you pick as participants")
-        act("Reload Wint data", self._refresh_reference, tip="Reload categories and payment methods from Wint")
+        self.reload_action = act("Reload Wint data", self._reload_reference, tip="Reload categories and payment methods from Wint")
         act("Settings…", self._open_settings, "Ctrl+,")
         undo = QAction(self)
         undo.setShortcut(QKeySequence.StandardKey.Undo)
@@ -336,13 +348,29 @@ class MainWindow(QMainWindow):
         except Exception:
             return None
 
+    def _reload_reference(self) -> None:
+        """The toolbar button: a click must not end in nothing but a passing status message."""
+        if self._client() is None:
+            answer = QMessageBox.question(
+                self, "Reload Wint data",
+                "No Wint user name and API key are saved, so categories can't be loaded.\n\nOpen Settings now?")
+            if answer == QMessageBox.StandardButton.Yes:
+                self._open_settings()
+            return
+        self._refresh_reference()
+
+    def _set_reference_loading(self, loading: bool) -> None:
+        self._reference_loading = loading
+        self.reference_busy.setVisible(loading)
+        self.reload_action.setEnabled(not loading)
+
     def _refresh_reference(self) -> None:
         client = self._client()
         if client is None:
-            self.statusBar().showMessage("Wint credentials are not set — open Settings", 8000)
+            self.statusBar().showMessage("Wint credentials are not set — open Settings")
             return
         self.statusBar().showMessage("Loading categories and payment methods from Wint…")
-        self._reference_loading = True
+        self._set_reference_loading(True)
 
         def work():
             try:
@@ -353,7 +381,7 @@ class MainWindow(QMainWindow):
         self._run(Job("reference", work), self._reference_loaded, self._reference_failed)
 
     def _reference_loaded(self, _tag, ref: ReferenceData) -> None:
-        self._reference_loading = False
+        self._set_reference_loading(False)
         self.reference = ref
         path = config.cache_dir() / REFERENCE_CACHE
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -368,9 +396,9 @@ class MainWindow(QMainWindow):
         self._recognize_if_waiting()
 
     def _reference_failed(self, _tag, msg: str) -> None:
-        self._reference_loading = False
+        self._set_reference_loading(False)
         self.log_event("wint_data_failed", error=msg)
-        self.statusBar().showMessage(f"Could not load Wint data: {msg}", 10000)
+        self.statusBar().showMessage(f"Could not load Wint data: {msg}")
         self._recognize_if_waiting()  # recognise without categories rather than not at all
 
     def _recognize_if_waiting(self) -> None:
